@@ -1,4 +1,4 @@
-### 4.1.0 (unreleased)
+### 4.1.0
 
 #### Added and fixed
 
