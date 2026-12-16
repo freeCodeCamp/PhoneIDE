@@ -147,28 +147,6 @@ class PythonLineInfo {
   final String keyword;
 }
 
-/// Sizes of the model's actual numeric buffers, excluding source text, blocks,
-/// sparse diagnostics and synthetic token strings (not a retained-heap estimate).
-class PythonIndentStorageStats {
-  const PythonIndentStorageStats(
-      this.lineBytes,
-      this.recordBytes,
-      this.vectorBytes,
-      this.codeIndexBytes,
-      this.lexicalBytes,
-      this.recordCount,
-      this.lexicalStateCount);
-  final int lineBytes;
-  final int recordBytes;
-  final int vectorBytes;
-  final int codeIndexBytes;
-  final int lexicalBytes;
-  final int recordCount;
-  final int lexicalStateCount;
-  int get numericBytes =>
-      lineBytes + recordBytes + vectorBytes + codeIndexBytes + lexicalBytes;
-}
-
 class PythonCaretContext {
   const PythonCaretContext(
       {required this.lineStartOffset,
@@ -204,7 +182,6 @@ class PythonCaretContext {
   final int logicalIndentColumn;
   final List<int> indentStops;
   final Map<String, int> _clauseTargets;
-  bool get isContinuation => bracketDepth > 0 || explicitContinuation;
   int? compatibleClauseTarget(String keyword) => _clauseTargets[keyword];
 }
 
@@ -226,13 +203,6 @@ class PythonLexState {
   final String lastToken;
   final bool comment;
   int get bracketDepth => brackets.length;
-  String? get openString {
-    for (final m in _modes.reversed) {
-      if (m.kind == _ModeKind.string) return m.quote;
-    }
-    return null;
-  }
-
   bool get inString => _modes.any((m) => m.kind == _ModeKind.string);
   bool get continued =>
       _modes.isNotEmpty || brackets.isNotEmpty || backslashContinuation;
@@ -749,18 +719,6 @@ class _PackedPythonLines extends ListBase<PythonLineInfo> {
   late final Uint32List _codeRows;
   final Map<int, List<PythonIndentDiagnostic>> _diagnostics = {};
 
-  PythonIndentStorageStats get storageStats => PythonIndentStorageStats(
-      _starts.lengthInBytes +
-          _recordIds.lengthInBytes +
-          _scopes.lengthInBytes +
-          _lexicalIds.lengthInBytes,
-      _records.lengthInBytes,
-      _vectors.bytes,
-      _codeRows.lengthInBytes,
-      _states.bytes,
-      _records.length ~/ _stride,
-      _states.length);
-
   int _value(int row, int field) => _records[_recordIds[row] * _stride + field];
   int _end(int row) {
     var end = _starts[row + 1];
@@ -970,8 +928,6 @@ class _PackedLexicalStates {
   final Int32List records;
   final _PackedVectors vectors;
   final _PackedTokens tokens;
-  int get length => records.length ~/ 5;
-  int get bytes => records.lengthInBytes + vectors.bytes + tokens.bytes;
   PythonLexState at(int id, int logicalStart) {
     final offset = id * 5, flags = records[offset + 1];
     if (flags & 3 == 0 &&
@@ -1038,7 +994,6 @@ class _PackedTokens {
   final String text;
   final Int32List spans;
   final List<String> synthetic;
-  int get bytes => spans.lengthInBytes;
   bool isEmpty(int id) => spans[id * 2 + 1] == 0;
   String at(int id) {
     final offset = spans[id * 2];
@@ -1067,7 +1022,6 @@ class _PackedVectors {
   const _PackedVectors(this.offsets, this.values);
   final Uint32List offsets;
   final Int32List values;
-  int get bytes => offsets.lengthInBytes + values.lengthInBytes;
   bool isEmpty(int id) => offsets[id] == offsets[id + 1];
   List<int> at(int id) => isEmpty(id)
       ? const []
@@ -1135,43 +1089,12 @@ class PythonIndentModel {
     return PythonIndentModel._build(text, options, source, raw, virtualLine);
   }
 
-  /// Processes lexical state in bounded batches. Call in a background isolate;
-  /// the final structural projection remains one linear pass in that isolate.
-  static Future<PythonIndentModel> analyzeInChunks(String text,
-      {PythonIndentOptions options = const PythonIndentOptions(),
-      int? virtualLine,
-      int chunkSize = 512,
-      void Function(int)? onChunk}) async {
-    if (chunkSize < 1) throw ArgumentError.value(chunkSize, 'chunkSize');
-    final source = _sourceLines(text);
-    virtualLine = _validVirtualLine(source, virtualLine);
-    final raw = <_RawLine>[];
-    var state = const PythonLexState._();
-    var stack = <int>[options.baseIndent];
-    for (var start = 0; start < source.length; start += chunkSize) {
-      final end = math.min(source.length, start + chunkSize);
-      for (var row = start; row < end; row++) {
-        final line = _scan(source[row].text, row, state, options, stack,
-            virtual: row == virtualLine);
-        raw.add(line);
-        state = line.after;
-        stack = line.structuralStack;
-      }
-      onChunk?.call(end - start);
-      if (onChunk != null && end < source.length) {
-        await Future<void>.delayed(Duration.zero);
-      }
-    }
-    return PythonIndentModel._build(text, options, source, raw, virtualLine);
-  }
-
   final String text;
   final PythonIndentOptions options;
   final _SourceLineView _source;
   final _RawLineView _raw;
   final _PackedPythonLines _lines;
   List<PythonLineInfo> get lines => _lines;
-  PythonIndentStorageStats get storageStats => _lines.storageStats;
   final List<PythonBlock> blocks;
   final int effectiveIndentSize;
   final bool usesTabs;

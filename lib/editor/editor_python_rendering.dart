@@ -111,7 +111,7 @@ class _PythonGuideHostState extends State<_PythonGuideHost> {
   void _layoutChanged() {
     // Layout publication already happens after the native field was laid out.
     // Attach now so the very next paint includes newly inserted blank guides.
-    final editable = _findEditable(_fieldKey.currentContext);
+    final editable = _findRenderEditable(_fieldKey.currentContext);
     if (mounted && editable != null) _attach(editable);
   }
 
@@ -121,7 +121,7 @@ class _PythonGuideHostState extends State<_PythonGuideHost> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _scheduled = false;
       if (!mounted) return;
-      final editable = _findEditable(_fieldKey.currentContext);
+      final editable = _findRenderEditable(_fieldKey.currentContext);
       if (editable == null) return;
       _attach(editable);
     });
@@ -183,21 +183,6 @@ class _PythonGuideHostState extends State<_PythonGuideHost> {
     next.refreshPixelPhase();
     _refresh();
     previous?.dispose();
-  }
-
-  RenderEditable? _findEditable(BuildContext? context) {
-    if (context == null) return null;
-    RenderEditable? found;
-    void visit(Element element) {
-      if (element.renderObject case final RenderEditable editable) {
-        found = editable;
-        return;
-      }
-      if (found == null) element.visitChildren(visit);
-    }
-
-    (context as Element).visitChildren(visit);
-    return found;
   }
 
   void _refresh() {
