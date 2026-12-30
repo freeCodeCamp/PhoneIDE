@@ -1,19 +1,37 @@
 import 'package:flutter/material.dart';
 import 'package:phone_ide/editor/editor_syntax_theme.dart';
+import 'package:phone_ide/highlighting/engine/incremental_highlighter.dart';
 import 'package:phone_ide/highlighting/textmate_highlighter_registry.dart';
 
 class TextEditingControllerIDE extends TextEditingController {
   TextEditingControllerIDE({
     Key? key,
     this.font,
-    this.language = 'HTML',
+    String language = 'HTML',
     EditorSyntaxTheme? syntaxTheme,
-  }) : _syntaxTheme = syntaxTheme;
+  })  : _language = language,
+        _syntaxTheme = syntaxTheme;
 
-  String language;
+  String _language;
   int? indentTabWidth;
+
+  /// The lines above and below this text, if it is part of a longer document.
+  /// Only used to highlight this text as a part of it. Takes effect the next
+  /// time the text is built.
+  String? textBefore;
+  String? textAfter;
   final TextStyle? font;
   EditorSyntaxTheme? _syntaxTheme;
+  IncrementalHighlighter? _highlighter;
+  String? _highlighterLanguage;
+
+  String get language => _language;
+
+  set language(String value) {
+    if (_language == value) return;
+    _language = value;
+    notifyListeners();
+  }
 
   EditorSyntaxTheme? get syntaxTheme => _syntaxTheme;
 
@@ -29,12 +47,29 @@ class TextEditingControllerIDE extends TextEditingController {
     TextStyle? style,
     required bool withComposing,
   }) {
-    final highlighted = TextMateHighlighterRegistry.instance.buildTextSpan(
-      text: text,
-      language: language,
-      style: style,
-      syntaxTheme: syntaxTheme,
-    );
+    // A new highlighter per distinct language keeps this region's own
+    // incremental cache from being thrown away by, or itself confusing, a
+    // highlighter for some other language the controller used earlier.
+    // There is none until the grammars have loaded, so keep asking until then.
+    final registry = TextMateHighlighterRegistry.instance;
+    if (_highlighter == null || _highlighterLanguage != _language) {
+      _highlighter = registry.highlighterFor(_language);
+      _highlighterLanguage = _language;
+    }
+    _highlighter
+      ?..textBefore = textBefore
+      ..textAfter = textAfter;
+    final highlighted = _highlighter?.buildTextSpan(
+          text,
+          style: style,
+          syntaxTheme: syntaxTheme,
+        ) ??
+        registry.buildTextSpan(
+          text: text,
+          language: _language,
+          style: style,
+          syntaxTheme: syntaxTheme,
+        );
     if (!withComposing ||
         !value.isComposingRangeValid ||
         value.composing.isCollapsed) {

@@ -1,6 +1,6 @@
 name: phone_ide
 description: PhoneIDE is a highly dynamic IDE for learning on freeCodeCamp's mobile app.
-version: 4.1.0
+version: 5.0.0
 repository: https://github.com/freeCodeCamp/PhoneIDE
 environment:
   sdk: ">=3.0.0 <4.0.0"
@@ -9,13 +9,14 @@ dependencies:
   flutter:
     sdk: flutter
   shared_preferences: ^2.0.13
-  syntax_highlight: ^0.5.0
 dev_dependencies:
   flutter_test:
     sdk: flutter
   lints: ^2.1.1
 flutter:
   uses-material-design: true
+  assets:
+    - assets/grammars/
   fonts:
     - family: RobotoMono
       fonts:

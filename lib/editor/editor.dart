@@ -92,6 +92,10 @@ class EditorState extends State<Editor> {
   final _focusNodes = {
     for (final position in RegionPosition.values) position: FocusNode()
   };
+  final _undoControllers = {
+    for (final position in RegionPosition.values)
+      position: UndoHistoryController()
+  };
   late StreamSubscription<TextFieldData> _textfieldDataSub;
   bool isLoading = true;
   bool _hasBefore = false;
@@ -158,8 +162,19 @@ class EditorState extends State<Editor> {
   }
 
   void executeCommand(EditorCommand command) => _executeCommand(command);
-  void undo() => _restoreHistory(undo: true);
-  void redo() => _restoreHistory(undo: false);
+
+  /// Undoes the last edit in whichever region is currently focused. Python
+  /// has its own history, which also covers automatic indentation; every
+  /// other language uses the text field's native one.
+  void undo() => _isPython
+      ? _restoreHistory(undo: true)
+      : _undoControllers[_activePosition]!.undo();
+
+  /// Redoes the last undone edit in whichever region is currently focused.
+  void redo() => _isPython
+      ? _restoreHistory(undo: false)
+      : _undoControllers[_activePosition]!.redo();
+
   void paste(String text, {bool reindent = true}) {
     if (!_isPython || !widget.options.isEditable) return;
     if (_deferPublicPythonPaste(text, reindent: reindent)) return;
@@ -254,6 +269,20 @@ class EditorState extends State<Editor> {
         emptyInner: _emptyInner,
         separators: _regionSeparators,
       );
+
+  /// Lets each region know what is around it, so that it is highlighted as a
+  /// part of the whole file.
+  void _shareSurroundings(_EditorDocument document) {
+    final texts = [for (final region in document.regions) region.text];
+    for (final (index, region) in document.regions.indexed) {
+      _controller(region.position)
+        ..textBefore = index == 0 ? null : texts.take(index).join('\n')
+        ..textAfter = index + 1 == texts.length
+            ? null
+            : texts.skip(index + 1).join('\n');
+    }
+  }
+
   String get _sourceText => _currentDocument.sourceText;
   int _lineCount(RegionPosition position) =>
       _currentDocument.region(position).lineCount;
@@ -415,6 +444,7 @@ class EditorState extends State<Editor> {
       _controller(position).removeListener(_controllerListeners[position]!);
       _controller(position).dispose();
       _focusNodes[position]!.dispose();
+      _undoControllers[position]!.dispose();
     }
     _activeLine.dispose();
     _editorFocused.dispose();
@@ -678,6 +708,7 @@ class EditorState extends State<Editor> {
         math.max(options.linebarWidth, numberWidth + _gutterPadding);
     final contentWidth = _widthCache.measure(document, style, scaler,
         tabWidth: _isPython ? _pythonOptions.effectiveTabWidth : null);
+    _shareSurroundings(document);
     final pythonModel = _currentPythonModel;
     final guides = options.showIndentGuides && pythonModel == null
         ? _indentGuideCache.measure(
@@ -797,6 +828,7 @@ class EditorState extends State<Editor> {
                       _CodeField(
                           region: region,
                           controller: _controller(region.position),
+                          undoController: _undoControllers[region.position]!,
                           focusNode: _focusNodes[region.position]!,
                           options: widget.options,
                           style: style,
