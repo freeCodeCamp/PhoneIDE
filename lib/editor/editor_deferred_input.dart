@@ -149,7 +149,7 @@ class _DeferredPythonHistory {
 // A pending formatter may have inserted indentation or a paired delimiter.
 // Remap subsequent native edits through that correction, using the caret as an
 // anchor at insertion boundaries. If a moved selection points inside a rewritten
-// range with no unique correspondence, leave the user's raw edits untouched.
+// range that isn't in the corrected text, leave the user's raw edits untouched.
 class _DeferredOffsetMap {
   _DeferredOffsetMap(this.raw, this.formatted)
       : change = _pastedReplacement(
@@ -173,11 +173,22 @@ class _DeferredOffsetMap {
     // unchanged. Keep that correction when the live selection has not moved.
     if (raw.text == formatted.text) return value;
     final edit = change!;
-    if (value <= edit.start) return value;
+    if (value < edit.start || value == edit.start && edit.start == edit.end) {
+      return value;
+    }
     if (value >= edit.end) {
       return value + formatted.text.length - raw.text.length;
     }
-    return null;
+    // Text was only added in between, if everything else is still there.
+    int? mapped;
+    var next = edit.start;
+    for (var at = edit.start; at < edit.end; at++) {
+      next = formatted.text.indexOf(raw.text[at], next);
+      if (next < 0 || next >= edit.start + edit.text.length) return null;
+      if (at == value) mapped = next;
+      next++;
+    }
+    return mapped;
   }
 
   TextEditingValue? selectionOf(TextEditingValue next) {
@@ -192,15 +203,28 @@ class _DeferredOffsetMap {
       return null;
     }
     return formatted.copyWith(
-        selection:
-            next.selection.copyWith(baseOffset: base, extentOffset: extent),
+        // Text that brackets were put around is still selected.
+        selection: next.selection.isValid &&
+                next.selection.baseOffset == raw.selection.baseOffset &&
+                next.selection.extentOffset == raw.selection.extentOffset &&
+                formatted.selection.isValid
+            ? formatted.selection
+            : next.selection.copyWith(baseOffset: base, extentOffset: extent),
         composing: TextRange(start: composingStart, end: composingEnd));
   }
 
   TextEditingValue? edit(TextEditingValue before, TextEditingValue after) {
     final replacement = _pastedReplacement(before, after);
     if (replacement == null) return selectionOf(after);
-    final start = offset(replacement.start), end = offset(replacement.end);
+    final replacesSelection = !formatted.selection.isCollapsed &&
+        raw.selection.isCollapsed &&
+        replacement.start == raw.selection.extentOffset &&
+        replacement.end == replacement.start;
+    final start = replacesSelection
+        ? formatted.selection.start
+        : offset(replacement.start);
+    final end =
+        replacesSelection ? formatted.selection.end : offset(replacement.end);
     if (start == null || end == null || end < start) return null;
     final rawEnd = replacement.start + replacement.text.length;
     int? afterOffset(int value) {
@@ -245,22 +269,24 @@ _DeferredPythonResult? _formatPythonInputBatch(_DeferredPythonBatch job) {
     final before = mapping.selectionOf(edit.before);
     if (before == null) return null;
     final rawCaret = edit.before.selection.extentOffset;
-    final deletion = _pastedReplacement(edit.before, edit.after);
+    final deleted = rawCaret <= 0
+        ? 0
+        : edit.before.text.substring(0, rawCaret).characters.last.length;
     final nativeBackspace = edit.operation == _DeferredPythonOperation.input &&
         edit.before.composing.isCollapsed &&
         edit.after.composing.isCollapsed &&
         edit.before.selection.isCollapsed &&
         edit.after.selection.isCollapsed &&
-        deletion != null &&
-        deletion.text.isEmpty &&
-        deletion.end == rawCaret &&
-        deletion.start == edit.after.selection.extentOffset &&
-        rawCaret > 0 &&
-        rawCaret - deletion.start ==
-            edit.before.text.substring(0, rawCaret).characters.last.length;
+        deleted > 0 &&
+        edit.after.selection.extentOffset == rawCaret - deleted &&
+        edit.after.text ==
+            edit.before.text.replaceRange(rawCaret - deleted, rawCaret, '');
     final restoring = edit.operation == _DeferredPythonOperation.undo ||
         edit.operation == _DeferredPythonOperation.redo;
-    final after = nativeBackspace || restoring
+    // Commands work on the formatted text, and don't need the raw result.
+    final isRaw = edit.operation == _DeferredPythonOperation.input ||
+        edit.operation == _DeferredPythonOperation.literalPaste;
+    final after = nativeBackspace || !isRaw
         ? before
         : mapping.edit(edit.before, edit.after);
     if (after == null) return null;
@@ -299,7 +325,7 @@ _DeferredPythonResult? _formatPythonInputBatch(_DeferredPythonBatch job) {
       offers.add((before, result, edit.reindent));
     }
     if (restoring) {
-      engine.reset();
+      engine.restore(before, result);
     } else {
       history.record(before, result, edit);
     }
